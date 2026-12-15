@@ -43,6 +43,7 @@
 #include <Python.h>
 #include <so3_math.h>
 #include <rclcpp/rclcpp.hpp>
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <Eigen/Core>
 #include "IMU_Processing.hpp"
 #include <nav_msgs/msg/odometry.hpp>
@@ -74,6 +75,7 @@ double T1[MAXN], s_plot[MAXN], s_plot2[MAXN], s_plot3[MAXN], s_plot4[MAXN], s_pl
 double match_time = 0, solve_time = 0, solve_const_H_time = 0;
 int kdtree_size_st = 0, kdtree_size_end = 0, add_point_size = 0, kdtree_delete_counter = 0;
 bool runtime_pos_log = false, pcd_save_en = false, time_sync_en = false;
+static bool extrinsic_est_en = true;
 /**************************/
 
 float res_last[100000] = {0.0};
@@ -723,8 +725,13 @@ void h_share_model(state_ikfom &s, esekfom::dyn_share_datastruct<double> &ekfom_
         /*** calculate the Measuremnt Jacobian matrix H ***/
         V3D C(s.rot.conjugate() * norm_vec);
         V3D A(point_crossmat * C);
-        V3D B(point_be_crossmat * s.offset_R_L_I.conjugate() * C); // s.rot.conjugate()*norm_vec);
-        ekfom_data.h_x.block<1, 12>(i, 0) << norm_p.x, norm_p.y, norm_p.z, VEC_FROM_ARRAY(A), VEC_FROM_ARRAY(B), VEC_FROM_ARRAY(C);
+        ekfom_data.h_x.block<1, 6>(i, 0) << norm_p.x, norm_p.y, norm_p.z, VEC_FROM_ARRAY(A);
+        // h_x is zero-initialized above. Keep columns 6..11 zero for fixed extrinsics.
+        if (extrinsic_est_en)
+        {
+            V3D B(point_be_crossmat * s.offset_R_L_I.conjugate() * C);
+            ekfom_data.h_x.block<1, 6>(i, 6) << VEC_FROM_ARRAY(B), VEC_FROM_ARRAY(C);
+        }
 
         /*** Measuremnt: distance to the closest surface/corner ***/
         ekfom_data.h(i) = -norm_p.intensity;
@@ -768,6 +775,13 @@ public:
         this->declare_parameter<bool>("feature_extract_enable", false);
         this->declare_parameter<bool>("runtime_pos_log_enable", false);
         this->declare_parameter<bool>("pcd_save.pcd_save_en", false);
+        // Keep the same calibration mode for the entire filter lifetime.
+        rcl_interfaces::msg::ParameterDescriptor extrinsic_mode;
+        extrinsic_mode.read_only = true;
+        extrinsic_est_en = this->declare_parameter<bool>(
+            "mapping.extrinsic_est_en", true, extrinsic_mode);
+        RCLCPP_INFO(this->get_logger(), "mapping.extrinsic_est_en=%s",
+                    extrinsic_est_en ? "true" : "false");
         this->declare_parameter<vector<double>>("mapping.extrinsic_T", vector<double>());
         this->declare_parameter<vector<double>>("mapping.extrinsic_R", vector<double>());
         // this->get_parameter_or<bool>("publish.path_en", path_en, true);
